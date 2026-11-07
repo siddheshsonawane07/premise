@@ -4,8 +4,7 @@ import { onRead, postEdit, preEdit, sessionStart, stopSweep, type ToolEvent } fr
 import { agentRecordRule, lookupRule, type NewRule } from '../core/rules.ts';
 import { type Db, one } from '../db/client.ts';
 import { CONTROL } from '../db/queries.ts';
-import { normalisePath } from '../mcp/tools.ts';
-import { PathOutsideRepo } from '../paths.ts';
+import { normalisePath, PathOutsideRepo, rememberRoot, rootsOf } from '../paths.ts';
 import type { CapturedEvent } from './scrub.ts';
 
 // The demo seed: captured hook events of real agent sessions, fed in order through the same
@@ -35,6 +34,7 @@ export async function replay(db: Db, teamId: string, events: CapturedEvent[]): P
   for (const e of events) {
     const p = await principal(e.member);
     const b = e.body;
+    rememberRoot(p, b.cwd); // as the server's auth step does
     try {
       switch (e.route) {
         case '/hooks/session-start':
@@ -59,11 +59,11 @@ export async function replay(db: Db, teamId: string, events: CapturedEvent[]): P
           const params = b.params as { name?: string; arguments?: Record<string, string> } | undefined;
           if (params?.name === 'rule_lookup' && params.arguments) {
             const a = params.arguments;
-            await lookupRule(db, p, { rule: a.rule ?? '', path: normalisePath(a.path ?? ''), jurisdiction: a.jurisdiction });
+            await lookupRule(db, p, { rule: a.rule ?? '', path: normalisePath(a.path ?? '', rootsOf(p)), jurisdiction: a.jurisdiction });
           } else if (params?.name === 'record_rule' && params.arguments) {
             // A rule recorded during the captured sessions is applied where it happened in time.
             const a = params.arguments as unknown as Omit<NewRule, 'owner'> & { path?: string };
-            await agentRecordRule(db, p, { ...a, scope: a.scope.map(normalisePath), path: a.path ? normalisePath(a.path) : undefined });
+            await agentRecordRule(db, p, { ...a, scope: a.scope.map((x) => normalisePath(x, rootsOf(p))), path: a.path ? normalisePath(a.path, rootsOf(p)) : undefined });
           } else {
             skipped++;
             continue;

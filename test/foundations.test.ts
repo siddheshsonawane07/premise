@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { authenticate, bearer, createMember, createTeam } from '../src/auth.ts';
 import { Db, DbUnreachable, run } from '../src/db/client.ts';
 import { ensureTeamSchema, SchemaMissing, verifyTeamSchema } from '../src/db/schema.ts';
-import { foldersAbove, parentOf, PathOutsideRepo, toRepoPath } from '../src/paths.ts';
+import { foldersAbove, normalisePath, parentOf, PathOutsideRepo, toRepoPath } from '../src/paths.ts';
 import { dropTeam, testDb, uniqueTeamId } from './helpers/db.ts';
 
 let db: Db;
@@ -86,6 +86,23 @@ describe('paths (STRICT 3, 16.3)', () => {
     expect(() => toRepoPath('/home/x/tilldesk', '/etc/passwd')).toThrow(PathOutsideRepo);
     expect(() => toRepoPath('/home/x/tilldesk', '/home/x/tilldesk/../other/a.ts')).toThrow(PathOutsideRepo);
     expect(() => toRepoPath('/home/x/tilldesk', '/home/x/tilldesk')).toThrow(PathOutsideRepo);
+  });
+
+  it('strips a known repo root from an absolute tool path, even under a folder named docs', () => {
+    const root = '/Users/me/docs/payments';
+    expect(normalisePath(`${root}/src/wallet/limits.ts`, [root])).toBe('src/wallet/limits.ts');
+    expect(normalisePath(`${root}/README.md`, [root])).toBe('README.md');
+    // The longest root that contains the path wins.
+    expect(normalisePath(`${root}/vendor/x/src/a.ts`, [root, `${root}/vendor/x`])).toBe('src/a.ts');
+    // No known root: the old guess from the first top-level folder name.
+    expect(normalisePath('/elsewhere/proj/src/a.ts', [root])).toBe('src/a.ts');
+    expect(normalisePath('src/a.ts', [root])).toBe('src/a.ts');
+  });
+
+  it('refuses .. in tool paths, absolute or relative', () => {
+    expect(() => normalisePath('/Users/me/proj/../other/src/a.ts')).toThrow(PathOutsideRepo);
+    expect(() => normalisePath('/Users/me/proj/../other/src/a.ts', ['/Users/me/proj'])).toThrow(PathOutsideRepo);
+    expect(() => normalisePath('src/../../a.ts')).toThrow(PathOutsideRepo);
   });
 
   it('walks folders upwards', () => {

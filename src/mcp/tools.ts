@@ -6,7 +6,7 @@ import { claimTask, getPropagation, handOff, receipt, resolveTask, supersede } f
 import { agentRecordRule, formatFigure, lookupRule } from '../core/rules.ts';
 import { myTasks } from '../core/tasks.ts';
 import { why } from '../core/why.ts';
-import { PathOutsideRepo } from '../paths.ts';
+import { normalisePath, rootsOf } from '../paths.ts';
 import type { PropagationQueue } from '../propagate/queue.ts';
 
 // The MCP tools. A fresh server is built per request with the caller's Principal closed over,
@@ -17,22 +17,10 @@ const text = (s: string) => ({ content: [{ type: 'text' as const, text: s }] });
 const RepoPath = z.string().min(1).max(300)
   .describe('Path of the file you are writing, relative to the repository root, e.g. src/wallet/limits.ts');
 
-/** Agents sometimes send an absolute path; keep the part from the first known top-level folder. */
-export function normalisePath(p: string): string {
-  const clean = p.replace(/\\/g, '/').replace(/^\.\//, '');
-  if (!clean.startsWith('/')) {
-    if (clean.split('/').includes('..')) throw new PathOutsideRepo('Path must stay inside the repository');
-    return clean;
-  }
-  const parts = clean.split('/').filter(Boolean);
-  const top = ['src', 'test', 'tests', 'lib', 'app', 'apps', 'packages', 'scripts', 'docs'];
-  const i = parts.findIndex((s) => top.includes(s));
-  if (i === -1) throw new PathOutsideRepo('Give the path relative to the repository root');
-  return parts.slice(i).join('/');
-}
-
 export function buildMcpServer(db: Db, who: Principal, queue: PropagationQueue): McpServer {
   const server = new McpServer({ name: 'premise', version: '0.1.0' });
+  // Agents sometimes send absolute paths; the repo roots this member's hooks reported strip them.
+  const repoPath = (p: string) => normalisePath(p, rootsOf(who));
 
   server.registerTool('rule_lookup', {
     title: 'Look up a rule',
@@ -46,7 +34,7 @@ export function buildMcpServer(db: Db, who: Principal, queue: PropagationQueue):
       jurisdiction: z.enum(['IN', 'US']).optional().describe('Market, if the rule exists in several'),
     }),
   }, async ({ rule, path, jurisdiction }) => {
-    const res = await lookupRule(db, who, { rule, path: normalisePath(path), jurisdiction });
+    const res = await lookupRule(db, who, { rule, path: repoPath(path), jurisdiction });
     if (!res.found.length) {
       return text(`No recorded rule matches "${rule}". If you know the figure, record it with record_rule, passing this ` +
         'path, and use it: it stays a draft until the compliance member confirms or corrects it, and if they correct it ' +
@@ -90,7 +78,7 @@ export function buildMcpServer(db: Db, who: Principal, queue: PropagationQueue):
     }),
   }, async (args) => {
     const r = await agentRecordRule(db, who, {
-      ...args, scope: args.scope.map(normalisePath), path: args.path ? normalisePath(args.path) : undefined,
+      ...args, scope: args.scope.map(repoPath), path: args.path ? repoPath(args.path) : undefined,
     });
     return text(`Recorded ${r.ruleId} as version ${r.versionId} (${r.status})` +
       `${r.downgraded ? ': only the compliance role records a final rule, so it is a draft until they confirm it' : ''}.` +
@@ -140,7 +128,7 @@ export function buildMcpServer(db: Db, who: Principal, queue: PropagationQueue):
     description: 'The chain behind a file: who changed it, in which session, relying on which version of which rule, and any review task.',
     inputSchema: z.object({ path: RepoPath }),
   }, async ({ path }) => {
-    const w = await why(db, who, normalisePath(path));
+    const w = await why(db, who, repoPath(path));
     return { content: [{ type: 'text' as const, text: w.text }], structuredContent: { nodes: w.nodes, edges: w.edges } };
   });
 

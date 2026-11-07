@@ -19,6 +19,45 @@ export function toRepoPath(root: string, filePath: string): string {
   return posix;
 }
 
+// The repo roots each member's hooks have reported (their `cwd`), newest last. Kept in memory
+// only: an absolute root names the developer's home directory, which is never stored (STRICT 3).
+const roots = new Map<string, string[]>();
+const MAX_ROOTS = 20;
+
+type Member = { teamId: string; memberId: string };
+const keyOf = (who: Member) => `${who.teamId}/${who.memberId}`;
+
+export function rememberRoot(who: Member, cwd: unknown): void {
+  if (typeof cwd !== 'string' || cwd.length > 500 || !path.isAbsolute(cwd)) return;
+  const root = cwd.replace(/\\/g, '/').replace(/\/+$/, '');
+  if (!root) return;
+  const list = (roots.get(keyOf(who)) ?? []).filter((r) => r !== root);
+  list.push(root);
+  roots.set(keyOf(who), list.slice(-MAX_ROOTS));
+}
+
+export function rootsOf(who: Member): string[] {
+  return roots.get(keyOf(who)) ?? [];
+}
+
+/**
+ * A path an agent sent to a tool, made repo-relative. An absolute path has the longest known
+ * repo root stripped from it; only when no root contains it is the root guessed from the first
+ * known top-level folder, which goes wrong for a checkout under a folder named like one.
+ */
+export function normalisePath(p: string, knownRoots: readonly string[] = []): string {
+  const clean = p.replace(/\\/g, '/').replace(/^\.\//, '');
+  if (clean.split('/').includes('..')) throw new PathOutsideRepo('Path must stay inside the repository');
+  if (!clean.startsWith('/')) return clean;
+  const root = knownRoots.filter((r) => clean.startsWith(`${r}/`)).sort((a, b) => b.length - a.length)[0];
+  if (root) return toRepoPath(root, clean);
+  const parts = clean.split('/').filter(Boolean);
+  const top = ['src', 'test', 'tests', 'lib', 'app', 'apps', 'packages', 'scripts', 'docs'];
+  const i = parts.findIndex((s) => top.includes(s));
+  if (i === -1) throw new PathOutsideRepo('Give the path relative to the repository root');
+  return parts.slice(i).join('/');
+}
+
 /** Every folder above a file, nearest first: `src/wallet/a.ts` → [`src/wallet`, `src`, `.`]. */
 export function foldersAbove(repoPath: string): string[] {
   const parts = repoPath.split('/').slice(0, -1);

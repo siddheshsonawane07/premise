@@ -8,7 +8,7 @@ import { onRead, postEdit, preEdit, READ_TOOLS, EDIT_TOOLS, sessionStart, stopSw
 import { type Db, DbUnreachable } from './db/client.ts';
 import { fixSet } from './core/fix.ts';
 import { buildMcpServer } from './mcp/tools.ts';
-import { PathOutsideRepo } from './paths.ts';
+import { PathOutsideRepo, rememberRoot } from './paths.ts';
 import type { PropagationQueue } from './propagate/queue.ts';
 import { webRoutes } from './web/routes.ts';
 
@@ -39,6 +39,7 @@ export function createApp(db: Db, config: Config, queue: PropagationQueue) {
       const who = await authenticate(db, bearer(req.header('authorization')));
       if (!who) return res.status(401).json({ error: 'invalid key' });
       req.who = who;
+      rememberRoot(who, req.body?.cwd); // hooks send the repo root; MCP tools strip it from absolute paths
       capture(config, req, who);
       next();
     } catch (err) {
